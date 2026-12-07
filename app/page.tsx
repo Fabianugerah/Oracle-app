@@ -1,69 +1,84 @@
-import Image from "next/image";
+import { createClient } from "@/lib/supabase/server";
+import { addTransaction, deleteTransaction } from "./actions";
+import { logout } from "./auth/actions";
+import ThemeToggle from "@/components/theme-toggle";
 
-export default function Home() {
+const rupiah = (n: number) =>
+  new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
+
+export default async function Home({
+  searchParams,
+}: { searchParams: Promise<{ month?: string }> }) {
+  const { month = new Date().toISOString().slice(0, 7) } = await searchParams; // "2026-12"
+  const [y, m] = month.split("-").map(Number);
+  const start = `${month}-01`;
+  const end = new Date(y, m, 1).toISOString().slice(0, 10);
+
+  const supabase = await createClient();
+  const [{ data: txs }, { data: cats }] = await Promise.all([
+    supabase.from("transactions").select("*, categories(name)")
+      .gte("date", start).lt("date", end).order("date", { ascending: false }),
+    supabase.from("categories").select("*").order("name"),
+  ]);
+
+  const income = (txs ?? []).filter(t => t.type === "income").reduce((s, t) => s + Number(t.amount), 0);
+  const expense = (txs ?? []).filter(t => t.type === "expense").reduce((s, t) => s + Number(t.amount), 0);
+
+  const box = "border border-black dark:border-white p-4";
+  const input = "border border-black dark:border-white bg-transparent p-2";
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="mx-auto max-w-3xl p-4 space-y-6">
+      <header className="flex items-center justify-between">
+        <h1 className="text-xl font-bold">Catatan Keuangan</h1>
+        <div className="flex gap-2">
+          <ThemeToggle />
+          <form action={logout}><button className="border border-black dark:border-white px-3 py-1 text-sm">Keluar</button></form>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </header>
+
+      <form className="flex gap-2 items-center">
+        <input type="month" name="month" defaultValue={month} className={input} />
+        <button className={input}>Lihat</button>
+        <a href={`/api/export?month=${month}`} className={input}>Export Excel</a>
+      </form>
+
+      <section className="grid grid-cols-3 gap-2 text-center">
+        <div className={box}><p className="text-xs">Pemasukan</p><p className="font-bold">{rupiah(income)}</p></div>
+        <div className={box}><p className="text-xs">Pengeluaran</p><p className="font-bold">{rupiah(expense)}</p></div>
+        <div className={box}><p className="text-xs">Saldo</p><p className="font-bold">{rupiah(income - expense)}</p></div>
+      </section>
+
+      <form action={addTransaction} className={`${box} grid grid-cols-2 gap-2`}>
+        <select name="type" className={input}>
+          <option value="expense">Pengeluaran</option>
+          <option value="income">Pemasukan</option>
+        </select>
+        <select name="category_id" className={input}>
+          <option value="">Tanpa kategori</option>
+          {cats?.map(c => <option key={c.id} value={c.id}>{c.name} ({c.type === "income" ? "masuk" : "keluar"})</option>)}
+        </select>
+        <input name="amount" type="number" min="1" placeholder="Jumlah" required className={input} />
+        <input name="date" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required className={input} />
+        <input name="note" placeholder="Catatan" className={`${input} col-span-2`} />
+        <button className="col-span-2 bg-black text-white dark:bg-white dark:text-black p-2">Tambah</button>
+      </form>
+
+      <ul className="divide-y divide-black dark:divide-white border border-black dark:border-white">
+        {txs?.map(t => (
+          <li key={t.id} className="flex items-center justify-between p-3">
+            <div>
+              <p className="font-medium">{t.categories?.name ?? "Tanpa kategori"} <span className="text-xs">· {t.date}</span></p>
+              <p className="text-sm opacity-70">{t.note}</p>
+            </div>
+            <div className="flex items-center gap-3">
+              <span>{t.type === "income" ? "+" : "-"}{rupiah(Number(t.amount))}</span>
+              <form action={deleteTransaction.bind(null, t.id)}><button className="text-xs underline">hapus</button></form>
+            </div>
+          </li>
+        ))}
+        {!txs?.length && <li className="p-3 text-sm">Belum ada transaksi bulan ini.</li>}
+      </ul>
+    </main>
   );
 }
